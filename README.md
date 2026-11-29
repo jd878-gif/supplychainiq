@@ -16,6 +16,7 @@ with **injected faults and a ground-truth table**, so every data-quality rule an
 | Supplier scorecard | Unreliable suppliers found blind: OTIF 0.31 vs 0.91; 3x lost-sales rate |
 | Lost-sales estimate (censored demand) | EM estimator captures ~70% of true loss (WAPE 0.30); reported as a lower bound |
 | Demand forecast (LightGBM + MLflow) | 28-day direct forecast on censoring-corrected demand, graded vs true demand: item-day WAPE 0.845 vs 0.834 for a 28-day moving average, so the champion/challenger gate did **not** promote it (see ADR 0002) |
+| Kimball star schema (Gold) | 4 conformed dimensions (product as SCD2) + periodic-snapshot inventory fact + accumulating-snapshot PO fact; key, SCD2, referential-integrity and reconciliation tests; answers the 5 [business questions](docs/business_questions.md) |
 | Lakeflow Declarative Pipeline | Shipments (1.4M rows), product SCD2 and supplier KPIs re-implemented declaratively: DQ rules as expectations + quarantine, SCD2 via AUTO CDC, materialized views; first run green, output in `<catalog>.lakeflow` |
 
 ## Dashboard (Databricks AI/BI)
@@ -47,13 +48,64 @@ flowchart LR
   GO --> VAL["Validation vs ground truth"]
 ```
 
-**Orchestration:** a daily Lakeflow Job (`supplychainiq_daily`, 10 tasks, serverless) and a weekly training job
+**Orchestration:** a daily Lakeflow Job (`supplychainiq_daily`, 11 tasks, serverless) and a weekly training job
 (`supplychainiq_forecast_weekly`). The daily job has retries, timeouts, failure email
 and data-quality assertions that fail the run (`ops.dq_results`).
 A Lakeflow Declarative Pipeline (`supplychainiq_declarative`) shows the same shipment/SCD2/KPI logic declared instead
 of hand-coded: expectations, quarantine, AUTO CDC and materialized views, written to `<catalog>.lakeflow`.
 **Deployment:** the job is defined as code in a Databricks Asset Bundle (`databricks.yml`, `resources/`) with `dev` and
 `prod` targets; GitHub Actions lints, tests and validates every push and deploys to prod from `main`.
+
+## Dimensional model (Gold star schema)
+```mermaid
+erDiagram
+  dim_date ||--o{ fct_inventory_daily : date_key
+  dim_store ||--o{ fct_inventory_daily : store_key
+  dim_product ||--o{ fct_inventory_daily : product_key
+  dim_supplier ||--o{ fct_inventory_daily : supplier_key
+  dim_date ||--o{ fct_po_delivery : "4 date roles"
+  dim_store ||--o{ fct_po_delivery : store_key
+  dim_product ||--o{ fct_po_delivery : product_key
+  dim_supplier ||--o{ fct_po_delivery : supplier_key
+  fct_inventory_daily {
+    int date_key
+    bigint store_key
+    bigint product_key
+    bigint supplier_key
+    int on_hand "semi-additive"
+    int units_sold "additive"
+    double revenue "additive"
+    double est_lost_units "additive"
+  }
+  fct_po_delivery {
+    string po_id "degenerate dimension"
+    int order_date_key
+    int expected_date_key
+    int arrival_date_key
+    int qty_ordered
+    int qty_shipped
+    int days_late
+    int is_otif
+  }
+  dim_product {
+    bigint product_key
+    string item_id
+    string supplier_id
+    date effective_from
+    date effective_to
+    boolean is_current
+  }
+```
+
+**Bus matrix** (business process x conformed dimension):
+
+| Business process | Fact (type) | Grain | Date | Store | Product | Supplier |
+|---|---|---|---|---|---|---|
+| Inventory and sales | `fct_inventory_daily` (periodic snapshot) | store x item x day | âœ“ | âœ“ | âœ“ (as of day) | âœ“ (as of day) |
+| Purchasing and delivery | `fct_po_delivery` (accumulating snapshot) | one purchase order | âœ“ x4 roles | âœ“ | âœ“ (as of order date) | âœ“ |
+
+Why it exists and what it answers: [ADR 0006](docs/adr/0006-kimball-star-schema.md),
+[business questions](docs/business_questions.md).
 
 ## Roadmap
 - [x] Generator, fault injection, ground truth (local, tested, CI)
@@ -63,6 +115,7 @@ of hand-coded: expectations, quarantine, AUTO CDC and materialized views, writte
 - [x] Lakeflow Declarative Pipeline (expectations, quarantine, AUTO CDC SCD2, materialized views)
 - [x] Asset Bundles + CI/CD (dev/prod)
 - [x] Demand forecast + MLflow (champion/challenger gate in Unity Catalog)
+- [x] Kimball star schema on Gold (conformed dimensions, SCD2, periodic + accumulating snapshot facts, model tests)
 
 ## Design decisions
 | ADR | Decision |
@@ -72,6 +125,7 @@ of hand-coded: expectations, quarantine, AUTO CDC and materialized views, writte
 | [0003](docs/adr/0003-generator-assumptions.md) | Real demand + simulated supply, graded against ground truth |
 | [0004](docs/adr/0004-query-based-cdc.md) | Query-based watermark CDC via Lakehouse Federation |
 | [0005](docs/adr/0005-censored-demand-lower-bound.md) | Lost sales from censored demand, reported as a lower bound |
+| [0006](docs/adr/0006-kimball-star-schema.md) | Kimball star schema as the consumption layer on top of Gold |
 
 ## Repo layout
 - `src/supplychainiq/generator/`: simulation + fault injection (tested)

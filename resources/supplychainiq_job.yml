@@ -1,4 +1,4 @@
-# The daily pipeline: ingestion -> Silver + DQ -> Gold -> validation.
+# The daily pipeline: ingestion -> Silver + DQ -> Gold -> star schema -> validation.
 # No cluster is specified, so every task runs on serverless jobs compute.
 resources:
   jobs:
@@ -62,7 +62,12 @@ resources:
           notebook_task: {notebook_path: ../notebooks/databricks/31_gold_supplier_scorecard.ipynb}
           timeout_seconds: 1800
 
+        - task_key: star_schema
+          depends_on: [{task_key: supplier_scorecard}]
+          notebook_task: {notebook_path: ../notebooks/databricks/32_gold_star_schema.ipynb}
+          timeout_seconds: 2700
+
         - task_key: validation
-          depends_on: [{task_key: dq_completeness}, {task_key: supplier_scorecard}]
+          depends_on: [{task_key: dq_completeness}, {task_key: supplier_scorecard}, {task_key: star_schema}]
           notebook_task: {notebook_path: ../notebooks/databricks/90_validation_ground_truth.ipynb}
           timeout_seconds: 1800
