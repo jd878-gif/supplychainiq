@@ -16,7 +16,7 @@ with **injected faults and a ground-truth table**, so every data-quality rule an
 | Supplier scorecard | Unreliable suppliers found blind: OTIF 0.31 vs 0.91; 3x lost-sales rate |
 | Lost-sales estimate (censored demand) | EM estimator captures ~70% of true loss (WAPE 0.30); reported as a lower bound |
 | Demand forecast (LightGBM + MLflow) | 28-day direct forecast on censoring-corrected demand, graded vs true demand: item-day WAPE 0.845 vs 0.834 for a 28-day moving average, so the champion/challenger gate did **not** promote it (see ADR 0002) |
-| Kimball star schema (Gold) | 4 conformed dimensions (product as SCD2) + periodic-snapshot inventory fact + accumulating-snapshot PO fact; key, SCD2, referential-integrity and reconciliation tests; answers the 5 [business questions](docs/business_questions.md) |
+| Kimball star schema (Gold) | 4 conformed dimensions (product as SCD2) + periodic-snapshot inventory fact + accumulating-snapshot PO fact; key, SCD2, referential-integrity and reconciliation tests; answers the 5 [business questions](docs/business_questions.md): 17.9M fact rows reconcile exactly, OTIF vs stockout correlation -0.669 |
 | Lakeflow Declarative Pipeline | Shipments (1.4M rows), product SCD2 and supplier KPIs re-implemented declaratively: DQ rules as expectations + quarantine, SCD2 via AUTO CDC, materialized views; first run green, output in `<catalog>.lakeflow` |
 
 ## Dashboard (Databricks AI/BI)

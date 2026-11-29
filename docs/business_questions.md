@@ -3,6 +3,15 @@
 The Gold star schema (`notebooks/databricks/32_gold_star_schema`) was built for these questions.
 Each one was hard to answer consistently on the wide Gold tables. Run them in the Databricks SQL editor.
 
+## Results at a glance (data through 2015-12)
+| # | Answer |
+|---|---|
+| 1 | Two suppliers stand out in the latest quarter: SUP-HOBBIES_1-01 lost ~$54k (8.8% of demand) and SUP-HOUSEHOLD_1-01 ~$52k (6.9%), against 2â€“4% for most suppliers |
+| 2 | **Correlation between OTIF and stockout rate = -0.669** over 438 supplier-months: worse delivery goes with more stockouts |
+| 3 | 0 overdue open POs under the first definition (`arrival IS NULL`); the definition was then fixed to "not arrived **by** the snapshot date" (see below) |
+| 4 | Summing `on_hand` over a month overstates inventory ~30x (CA_1, Dec 2015: 2,290,126 summed vs 73,875 average per day) |
+| 5 | SNAP days: stockout rate 4.15% vs 3.77% on other days (+10%), with ~11% higher sales per item-day (1.246 vs 1.121) |
+
 | # | Who asks | Question | What makes it work |
 |---|---|---|---|
 | 1 | Procurement manager | Which suppliers caused the most lost sales last quarter? | SCD2 product + as-of supplier key resolved at load time |
@@ -30,6 +39,9 @@ LIMIT 10;
 The supplier is the one that supplied the item **on that day** (products switch suppliers over time).
 It is resolved once at load time, so every analyst gets the same answer from a plain join.
 
+**Result (latest quarter):** SUP-HOBBIES_1-01 $54,099 (lost-sales rate 8.8%), SUP-HOUSEHOLD_1-01 $52,177 (6.9%),
+SUP-HOUSEHOLD_2-01 $17,202 (8.6%). Most other suppliers lose 2â€“4% of demand.
+
 ## 2. Drill-across: delivery performance vs stockouts (supplier x month)
 ```sql
 WITH deliveries AS (
@@ -55,6 +67,9 @@ Two facts with different grains (one row per PO, one row per store-item-day) are
 common grain (supplier x month), then joined. That is only possible because both facts use the same
 **conformed** supplier and date dimensions.
 
+**Result:** correlation = **-0.669** over 438 supplier-months. Correlation is not causation on its own; here the
+generator's ground truth confirms the cause (unreliable suppliers deliver late and short).
+
 ## 3. Overdue purchase orders now, and lateness by month (accumulating snapshot)
 ```sql
 -- overdue right now
@@ -76,6 +91,11 @@ GROUP BY ALL
 ORDER BY d.year, d.month;
 ```
 
+**Lesson from the first run:** every supplier showed 0 overdue POs. The PO feed (Postgres replay) runs ahead of
+the inventory snapshot, so orders that were late on the snapshot date had already arrived later and looked
+"received". `is_overdue_open` now means *expected before the snapshot date and not arrived by then*.
+An accumulating snapshot must be read **as of** a date, not "as of whenever the feed ran".
+
 ## 4. Average inventory per store per month (semi-additive measure)
 ```sql
 SELECT s.store_id, d.year, d.month,
@@ -90,6 +110,8 @@ ORDER BY s.store_id, d.year, d.month;
 `on_hand` can be summed across stores and items on one day, but not across days. The first column is
 the classic dashboard bug: about 30x too large for a month.
 
+**Result:** CA_1, December 2015: summed 2,290,126 vs 73,875 average units on hand per day (31 days, 31x).
+
 ## 5. Stockouts on SNAP days and event days
 ```sql
 SELECT CASE WHEN (s.state_id = 'CA' AND d.snap_ca = 1) OR (s.state_id = 'TX' AND d.snap_tx = 1)
@@ -103,3 +125,5 @@ JOIN supplychainiq.gold.dim_store s USING (store_key)
 GROUP BY ALL
 ORDER BY snap, d.has_event;
 ```
+**Result:** stockout rate 4.15% on SNAP days vs 3.77% otherwise (+10% relative), while sales per item-day are
+~11% higher (1.246 vs 1.121): SNAP demand spikes outrun replenishment.
