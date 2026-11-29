@@ -3,12 +3,12 @@
 The Gold star schema (`notebooks/databricks/32_gold_star_schema`) was built for these questions.
 Each one was hard to answer consistently on the wide Gold tables. Run them in the Databricks SQL editor.
 
-## Results at a glance (data through 2015-12)
+## Results at a glance (inventory through 2015-12; purchase orders through 2015-08)
 | # | Answer |
 |---|---|
 | 1 | Two suppliers stand out in the latest quarter: SUP-HOBBIES_1-01 lost ~$54k (8.8% of demand) and SUP-HOUSEHOLD_1-01 ~$52k (6.9%), against 2â€“4% for most suppliers |
 | 2 | **Correlation between OTIF and stockout rate = -0.669** over 438 supplier-months: worse delivery goes with more stockouts |
-| 3 | 0 overdue open POs under the first definition (`arrival IS NULL`); the definition was then fixed to "not arrived **by** the snapshot date" (see below) |
+| 3 | On-time rate is stable at ~84% with late orders ~2.5 days late (2014-06 to 2015-08). Overdue POs: the first definition returned 0 for everyone, which exposed a freshness mismatch between feeds (see below) |
 | 4 | Summing `on_hand` over a month overstates inventory ~30x (CA_1, Dec 2015: 2,290,126 summed vs 73,875 average per day) |
 | 5 | SNAP days: stockout rate 4.15% vs 3.77% on other days (+10%), with ~11% higher sales per item-day (1.246 vs 1.121) |
 
@@ -91,10 +91,16 @@ GROUP BY ALL
 ORDER BY d.year, d.month;
 ```
 
-**Lesson from the first run:** every supplier showed 0 overdue POs. The PO feed (Postgres replay) runs ahead of
-the inventory snapshot, so orders that were late on the snapshot date had already arrived later and looked
-"received". `is_overdue_open` now means *expected before the snapshot date and not arrived by then*.
-An accumulating snapshot must be read **as of** a date, not "as of whenever the feed ran".
+**Result (lateness trend):** on-time rate ~0.84 every month from 2014-06 to 2015-08, and late deliveries
+average ~2.5 days late (2014-05 is a partial first month). The series stops at 2015-08 because the purchase-order
+feed was replayed only up to then.
+
+**Lesson from the first run:** every supplier showed 0 overdue POs. The feeds have different freshness:
+inventory runs to 2015-12, the PO feed (Postgres CDC) to 2015-08, and shipment files run ahead of the PO feed.
+Every PO in the feed already had a later shipment file, so `arrival IS NULL` was never true. `is_overdue_open` is
+now measured **as of the PO feed's own date**: expected before it and not arrived by then. The notebook also
+records the freshness gap between the two facts. An accumulating snapshot must be read *as of* a stated date,
+and cross-process answers are only valid up to the older feed.
 
 ## 4. Average inventory per store per month (semi-additive measure)
 ```sql
